@@ -1525,6 +1525,7 @@ router.get("/sisap/jornadas", async (req, res) => {
        dp.fecha_nacimiento,
        dp.direccion_habitacion,
        dp.telefonos_habitacion,
+       ct.denominacion_clase AS cargo,
        f.cod_tipo_nomina,
        hn.denominacion AS nomina,
        CASE
