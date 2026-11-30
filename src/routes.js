@@ -1538,7 +1538,7 @@ router.get("/sisap/jornadas", async (req, res) => {
           AND t.cod_tipo_nomina = f.cod_tipo_nomina
           AND t.cod_cargo = f.cod_cargo
           AND t.cod_ficha = f.cod_ficha
-        LIMIT 1) AS cargo
+        LIMIT 1) AS cargo,
        f.cod_tipo_nomina,
        hn.denominacion AS nomina,
        CASE
