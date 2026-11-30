@@ -1525,6 +1525,20 @@ router.get("/sisap/jornadas", async (req, res) => {
        dp.fecha_nacimiento,
        dp.direccion_habitacion,
        dp.telefonos_habitacion,
+       (SELECT devolver_denominacion_puesto(
+          (SELECT xy.clasificacion_personal
+            FROM cnmd01 xy
+            WHERE xy.cod_dep = t.cod_dep
+              AND xy.cod_tipo_nomina = ct.cod_tipo_nomina
+            LIMIT 1),
+          t.cod_puesto
+        )
+        FROM cnmd05 t
+        WHERE t.cod_dep = f.cod_dep
+          AND t.cod_tipo_nomina = f.cod_tipo_nomina
+          AND t.cod_cargo = f.cod_cargo
+          AND t.cod_ficha = f.cod_ficha
+        LIMIT 1) AS cargo
        f.cod_tipo_nomina,
        hn.denominacion AS nomina,
        CASE
