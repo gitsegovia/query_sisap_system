@@ -1608,7 +1608,8 @@ router.get("/sisap/jornadas", async (req, res) => {
   }
 });
 
-// Permisos de una persona: /sisap/permisos?cedula=123&cod_dep=1&fecha_desde=2024-01-01&fecha_hasta=2024-12-31
+// Permisos de una persona: /sisap/permisos?cedula=123&cod_dep=1006&fecha_desde=2024-01-01&fecha_hasta=2024-12-31
+// cod_dep es el código formateado de /sisap/empleado: numérico (1006) o secretaría-dirección (01-00, 13-05).
 // fecha_desde / fecha_hasta son opcionales; se devuelven los permisos que se solapan con el rango.
 router.get("/sisap/permisos", async (req, res) => {
   const { cedula, cod_dep, fecha_desde, fecha_hasta } = req.query;
@@ -1619,9 +1620,9 @@ router.get("/sisap/permisos", async (req, res) => {
     return false;
   }
 
-  const codDepNum = Number(cod_dep);
-  if (!cod_dep || !Number.isInteger(codDepNum) || codDepNum <= 0) {
-    res.status(400).send({ message: "cod_dep requerido o inválido", error: "" });
+  const codDepStr = String(cod_dep || "").trim();
+  if (!/^\d+$/.test(codDepStr) && !/^\d+-\d+$/.test(codDepStr)) {
+    res.status(400).send({ message: "cod_dep requerido o inválido (use 1006 o 01-00)", error: "" });
     return false;
   }
 
@@ -1641,8 +1642,32 @@ router.get("/sisap/permisos", async (req, res) => {
     const fechaDesdeCondition = fecha_desde ? `AND dp.fecha_reintegro >= '${fecha_desde}'` : "";
     const fechaHastaCondition = fecha_hasta ? `AND dp.fecha_salida <= '${fecha_hasta}'` : "";
 
+    const { depCondition, db } = getEmpleadoDepFilter(codDepStr);
+
     const sqlQuery = `SELECT dp.cedula,
        dp.cod_dep,
+       CASE
+         WHEN dp.cod_dep = 1 THEN
+           CASE
+             WHEN (ct.cod_secretaria = 1  AND ct.cod_direccion IN (3,5))
+               OR (ct.cod_secretaria = 10 AND ct.cod_direccion IN (8,9))
+               OR (ct.cod_secretaria = 13 AND ct.cod_direccion IN (2,3,4,5,8))
+               OR (ct.cod_secretaria = 15 AND ct.cod_direccion IN (1,2,4,8,9))
+             THEN lpad(ct.cod_secretaria::text, 2, '0') || '-' || ct.cod_direccion::text
+             ELSE lpad(ct.cod_secretaria::text, 2, '0') || '-00'
+           END
+         ELSE dp.cod_dep::text
+       END AS cod_dep_formato,
+       CASE
+         WHEN dp.cod_dep = 1 THEN COALESCE(
+           (SELECT d.denominacion FROM cugd02_direccion d
+             WHERE d.cod_dependencia = 1 AND d.cod_coordinacion = 1
+               AND d.cod_secretaria = ct.cod_secretaria AND d.cod_direccion = ct.cod_direccion LIMIT 1),
+           (SELECT d.denominacion FROM cugd02_secretaria d
+             WHERE d.cod_dependencia = 1 AND d.cod_coordinacion = 1
+               AND d.cod_secretaria = ct.cod_secretaria LIMIT 1))
+         ELSE ar.denominacion
+       END AS dependencia,
        dp.cod_tipo_nomina,
        dp.cod_cargo,
        dp.cod_ficha,
@@ -1655,14 +1680,19 @@ router.get("/sisap/permisos", async (req, res) => {
        dp.observaciones
   FROM cnmd06_datos_permisos dp
   INNER JOIN cnmd06_permisos p ON p.cod_permiso = dp.cod_permiso
+  INNER JOIN cnmd06_fichas f ON f.cod_presi = dp.cod_presi AND f.cod_entidad = dp.cod_entidad
+    AND f.cod_tipo_inst = dp.cod_tipo_inst AND f.cod_inst = dp.cod_inst AND f.cod_dep = dp.cod_dep
+    AND f.cod_tipo_nomina = dp.cod_tipo_nomina AND f.cod_cargo = dp.cod_cargo AND f.cod_ficha = dp.cod_ficha
+  INNER JOIN arrd05 ar ON ar.cod_dep = f.cod_dep
+  INNER JOIN cnmd05 ct ON ct.cod_dep = f.cod_dep AND ct.cod_tipo_nomina = f.cod_tipo_nomina
+    AND ct.cod_cargo = f.cod_cargo AND ct.cod_ficha = f.cod_ficha
   WHERE dp.cedula = ${cedulaNum}
-    AND dp.cod_dep = ${codDepNum}
+    AND (${depCondition})
     ${fechaDesdeCondition}
     ${fechaHastaCondition}
-    [condition_ext]
   ORDER BY dp.fecha_salida DESC, dp.consecutivo DESC`;
 
-    const query = await unifiedQuery({ sqlQuery, table: "dp." });
+    const query = await specificQuery({ sqlQuery, db });
 
     if (query.length > 0) {
       res.json(query);
