@@ -1608,6 +1608,74 @@ router.get("/sisap/jornadas", async (req, res) => {
   }
 });
 
+// Permisos de una persona: /sisap/permisos?cedula=123&cod_dep=1&fecha_desde=2024-01-01&fecha_hasta=2024-12-31
+// fecha_desde / fecha_hasta son opcionales; se devuelven los permisos que se solapan con el rango.
+router.get("/sisap/permisos", async (req, res) => {
+  const { cedula, cod_dep, fecha_desde, fecha_hasta } = req.query;
+
+  const cedulaNum = Number(cedula);
+  if (!cedula || !Number.isInteger(cedulaNum) || cedulaNum <= 0) {
+    res.status(400).send({ message: "Cédula requerida o inválida", error: "" });
+    return false;
+  }
+
+  const codDepNum = Number(cod_dep);
+  if (!cod_dep || !Number.isInteger(codDepNum) || codDepNum <= 0) {
+    res.status(400).send({ message: "cod_dep requerido o inválido", error: "" });
+    return false;
+  }
+
+  const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
+  const isValidDate = (d) => dateRegex.test(d) && !Number.isNaN(Date.parse(d));
+  if ((fecha_desde && !isValidDate(fecha_desde)) || (fecha_hasta && !isValidDate(fecha_hasta))) {
+    res.status(400).send({ message: "Fechas inválidas, use formato YYYY-MM-DD", error: "" });
+    return false;
+  }
+  if (fecha_desde && fecha_hasta && fecha_desde > fecha_hasta) {
+    res.status(400).send({ message: "fecha_desde no puede ser mayor que fecha_hasta", error: "" });
+    return false;
+  }
+
+  try {
+    // las fechas ya fueron validadas (YYYY-MM-DD), por lo que son seguras para interpolar
+    const fechaDesdeCondition = fecha_desde ? `AND dp.fecha_reintegro >= '${fecha_desde}'` : "";
+    const fechaHastaCondition = fecha_hasta ? `AND dp.fecha_salida <= '${fecha_hasta}'` : "";
+
+    const sqlQuery = `SELECT dp.cedula,
+       dp.cod_dep,
+       dp.cod_tipo_nomina,
+       dp.cod_cargo,
+       dp.cod_ficha,
+       dp.cod_permiso,
+       p.denominacion AS tipo_permiso,
+       dp.consecutivo,
+       dp.fecha_salida,
+       dp.fecha_reintegro,
+       (dp.fecha_reintegro - dp.fecha_salida) AS dias,
+       dp.observaciones
+  FROM cnmd06_datos_permisos dp
+  INNER JOIN cnmd06_permisos p ON p.cod_permiso = dp.cod_permiso
+  WHERE dp.cedula = ${cedulaNum}
+    AND dp.cod_dep = ${codDepNum}
+    ${fechaDesdeCondition}
+    ${fechaHastaCondition}
+    [condition_ext]
+  ORDER BY dp.fecha_salida DESC, dp.consecutivo DESC`;
+
+    const query = await unifiedQuery({ sqlQuery, table: "dp." });
+
+    if (query.length > 0) {
+      res.json(query);
+      return true;
+    }
+
+    res.status(404).send({ message: "No existe resultados", error: "" });
+    return false;
+  } catch (error) {
+    res.status(500).send({ message: "Error en la consulta", error: error.message });
+  }
+});
+
 router.get("/fichas/consulta/:cedula", async (req, res) => {
   const { cedula } = req.params;
 
